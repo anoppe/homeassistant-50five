@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -11,7 +12,9 @@ import aiohttp
 
 from .const import (
     API_URL,
+    ACCEPT_LANGUAGE,
     APPLICATION_ID,
+    USER_AGENT,
     GLOBAL_STATUS_CHARGING,
     LOGIN_MUTATION,
     GET_CHARGE_STATION_OVERVIEW,
@@ -53,11 +56,23 @@ def _sanitize_payload_for_logging(payload: dict[str, Any]) -> dict[str, Any]:
     return sanitized
 
 
+_TOKEN_KEYS = frozenset({"access_token", "accessToken", "refresh_token", "refreshToken", "token"})
+# A JSON Web Token: three base64url parts, the first starting with '{"' encoded.
+_JWT_PATTERN = re.compile(r"eyJ[\w-]*\.[\w-]*\.[\w-]*")
+REDACTED = "***REDACTED***"
+
+
 def _mask_external_ids(value: Any) -> Any:
-    """Return a copy of value with every charge card externalId masked."""
+    """Return a copy of value with card numbers and access tokens masked."""
     if isinstance(value, dict):
         return {
-            key: mask_card_number(item) if key == "externalId" else _mask_external_ids(item)
+            key: (
+                mask_card_number(item)
+                if key == "externalId"
+                else REDACTED
+                if key in _TOKEN_KEYS and item
+                else _mask_external_ids(item)
+            )
             for key, item in value.items()
         }
     if isinstance(value, list):
@@ -67,18 +82,12 @@ def _mask_external_ids(value: Any) -> Any:
 
 def _sanitize_response_for_logging(data: dict[str, Any]) -> dict[str, Any]:
     """Sanitize response for logging by masking sensitive data."""
-    sanitized = _mask_external_ids(data)
-    if "data" in sanitized and "login" in sanitized.get("data", {}):
-        login_data = sanitized["data"]["login"].copy() if sanitized["data"]["login"] else {}
-        if "access_token" in login_data:
-            token = login_data["access_token"]
-            login_data["access_token"] = f"{token[:10]}...***REDACTED***" if token else None
-        sanitized["data"] = {"login": login_data}
-    return sanitized
+    return _mask_external_ids(data)
 
 
 def _redact_secrets(text: str, variables: dict[str, Any]) -> str:
-    """Remove submitted card numbers and passwords that a server may echo back."""
+    """Remove card numbers, passwords and access tokens from text before logging it."""
+    text = _JWT_PATTERN.sub(REDACTED, text)
     if card := variables.get("card"):
         text = text.replace(str(card), mask_card_number(card))
     if password := variables.get("password"):
@@ -180,6 +189,9 @@ class FiftyFiveApiClient:
         headers = {
             "Content-Type": "application/json",
             "plugz-application-id": APPLICATION_ID,
+            "User-Agent": USER_AGENT,
+            "Accept": "*/*",
+            "Accept-Language": ACCEPT_LANGUAGE,
         }
 
         _LOGGER.debug("Using APPLICATION_ID: %s", APPLICATION_ID)
@@ -200,7 +212,7 @@ class FiftyFiveApiClient:
         # Debug log the request (with sanitized auth header)
         sanitized_payload = _sanitize_payload_for_logging(payload)
         sanitized_headers = {
-            k: (f"{v[:20]}..." if k == "Authorization" and v else v)
+            k: ("Bearer " + REDACTED if k == "Authorization" and v else v)
             for k, v in headers.items()
         }
         _LOGGER.debug(
@@ -219,6 +231,14 @@ class FiftyFiveApiClient:
                 status_code = response.status
                 if status_code in (401, 403):
                     self._access_token = None
+                    content_type = response.headers.get("Content-Type", "")
+                    if "html" in content_type.lower():
+                        # The web server in front of the API refused the request (an
+                        # HTML error page); the credentials were never checked, so this
+                        # is a temporary failure, not a reason to ask for new ones.
+                        raise FiftyFiveConnectionError(
+                            f"Request blocked by the 50Five web server (HTTP {status_code})"
+                        )
                     raise FiftyFiveAuthError(
                         f"Authentication rejected (HTTP {status_code})"
                     )
