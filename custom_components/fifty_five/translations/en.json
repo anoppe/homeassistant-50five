@@ -15,7 +15,7 @@
       },
       "user": {
         "title": "50Five EV Charger",
-        "description": "Enter your 50Five credentials. Your charger will be discovered automatically.",
+        "description": "Enter your 50Five app credentials. Your charger will be discovered automatically. If your account has a username that differs from your email address, use the username.",
         "data": {
           "email": "Email",
           "password": "Password"
@@ -34,20 +34,27 @@
       },
       "manual": {
         "title": "Manual Configuration",
-        "description": "No charge station could be discovered automatically. Please enter the details manually.",
+        "description": "Your charger could not be set up automatically. If it is missing in the 50Five app too, contact 50Five support. Otherwise, you can enter the IDs manually.\n\nThese are internal 50Five IDs, not the charger number or connector number (such as 1) shown on the charger or in the web portal.",
         "data": {
           "charge_station_id": "Charge Station ID",
           "channel_id": "Channel ID"
         },
         "data_description": {
-          "charge_station_id": "The ID of your charge station (found in the app)",
-          "channel_id": "The channel ID of your charger connector"
+          "charge_station_id": "The internal 50Five ID of your charge station",
+          "channel_id": "The internal 50Five ID of the connector, not the connector number"
         }
       }
     },
     "error": {
-      "cannot_connect": "Failed to connect to 50Five API",
-      "invalid_auth": "Invalid email or password",
+      "cannot_connect": "Could not reach 50Five, or it returned an unusable response. Try again later.",
+      "invalid_auth": "Invalid email/username or password",
+      "discovery_failed": "You are logged in, but 50Five returned an error when looking up your chargers. Try again later, and check the Home Assistant log for details.",
+      "no_chargers": "You are logged in, but 50Five returned no chargers for this account. Check that your charger is visible in the 50Five app, and log in with your username if it differs from your email address.",
+      "no_channels": "Your charger was found, but 50Five returned no channels for it.",
+      "charger_not_found": "50Five found no charger with this charge station ID.",
+      "channel_not_found": "The charger was found, but it has no channel with this channel ID.",
+      "charger_access_denied": "You are logged in, but 50Five refused access to this charger. Check the IDs and that the charger belongs to this account.",
+      "charger_lookup_failed": "50Five returned an error for these IDs. Check them or try again later, and see the Home Assistant log for details.",
       "no_customer_id": "Could not retrieve customer information from 50Five",
       "unknown": "An unexpected error occurred"
     },

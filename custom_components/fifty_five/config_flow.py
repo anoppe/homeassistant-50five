@@ -7,11 +7,16 @@ from typing import Any
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
-from homeassistant.data_entry_flow import FlowResult
+from homeassistant.data_entry_flow import AbortFlow, FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
-from .api import FiftyFiveApiClient, FiftyFiveApiError, FiftyFiveAuthError
+from .api import (
+    FiftyFiveApiClient,
+    FiftyFiveApiError,
+    FiftyFiveAuthError,
+    FiftyFiveConnectionError,
+)
 from homeassistant.core import callback
 
 from .const import (
@@ -56,6 +61,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._password: str | None = None
         self._customer_id: str | None = None
         self._charge_stations: list[dict[str, Any]] = []
+        # Why automatic discovery fell back to manual entry (a translation error key).
+        self._manual_reason: str | None = None
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
         """Request replacement credentials for the existing charger."""
@@ -137,13 +144,16 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     # Try to discover charge stations
                     try:
                         self._charge_stations = await client.discover_charge_stations()
-                    except FiftyFiveApiError:
-                        # If discovery fails, we'll need to proceed without it
-                        self._charge_stations = []
+                    except FiftyFiveConnectionError:
+                        # Manual entry needs the same API, so let the user retry instead
+                        raise
+                    except FiftyFiveApiError as err:
+                        _LOGGER.warning("Charger discovery failed: %s", err)
+                        return await self._async_fall_back_to_manual("discovery_failed")
 
                     if len(self._charge_stations) == 0:
                         # No charge stations found - need to enter manually
-                        return await self.async_step_manual()
+                        return await self._async_fall_back_to_manual("no_chargers")
                     elif len(self._charge_stations) == 1:
                         # Only one charge station - auto-select it
                         station = self._charge_stations[0]
@@ -156,7 +166,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             )
                         else:
                             # No channels, enter manually
-                            return await self.async_step_manual()
+                            return await self._async_fall_back_to_manual("no_channels")
                     else:
                         # Multiple charge stations - let user choose
                         return await self.async_step_select_station()
@@ -165,6 +175,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "invalid_auth"
             except FiftyFiveApiError:
                 errors["base"] = "cannot_connect"
+            except AbortFlow:
+                raise
             except Exception:  # pylint: disable=broad-except
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
@@ -194,7 +206,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         )
                     break
             # If no match or no channels, go to manual entry
-            return await self.async_step_manual()
+            return await self._async_fall_back_to_manual("no_channels")
 
         # Build options for selection
         station_options = [
@@ -211,15 +223,41 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
         )
 
+    async def _async_fall_back_to_manual(self, reason: str) -> FlowResult:
+        """Ask for the IDs, explaining why they could not be discovered."""
+        self._manual_reason = reason
+        return await self.async_step_manual()
+
+    async def _async_validate_charger(self, client: FiftyFiveApiClient) -> str | None:
+        """Return the error key when the charger or channel is not accessible."""
+        # Login failures must stay distinct from being refused access to this charger.
+        await client.authenticate()
+        try:
+            if not await client.get_charge_station_overview():
+                return "charger_not_found"
+            if not await client.get_charge_station_channel():
+                return "channel_not_found"
+        except FiftyFiveAuthError as err:
+            _LOGGER.warning("Access to the charger was refused: %s", err)
+            return "charger_access_denied"
+        except FiftyFiveConnectionError:
+            raise
+        except FiftyFiveApiError as err:
+            _LOGGER.warning("Charger lookup failed: %s", err)
+            return "charger_lookup_failed"
+        return None
+
     async def async_step_manual(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Handle manual entry of charge station details."""
         errors: dict[str, str] = {}
+        if user_input is None and self._manual_reason:
+            errors["base"] = self._manual_reason
 
         if user_input is not None:
-            charge_station_id = user_input[CONF_CHARGE_STATION_ID]
-            channel_id = user_input[CONF_CHANNEL_ID]
+            charge_station_id = user_input[CONF_CHARGE_STATION_ID].strip()
+            channel_id = user_input[CONF_CHANNEL_ID].strip()
 
             try:
                 session = async_get_clientsession(self.hass)
@@ -232,34 +270,36 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     customer_id=self._customer_id,
                 )
 
-                if await client.test_connection():
+                if error := await self._async_validate_charger(client):
+                    errors["base"] = error
+                else:
                     return await self._create_entry(
                         charge_station_id,
                         channel_id,
                         f"Charger {charge_station_id}",
                     )
-                else:
-                    errors["base"] = "cannot_connect"
             except FiftyFiveAuthError:
                 errors["base"] = "invalid_auth"
             except FiftyFiveApiError:
                 errors["base"] = "cannot_connect"
+            except AbortFlow:
+                raise
             except Exception:  # pylint: disable=broad-except
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
 
         return self.async_show_form(
             step_id="manual",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_CHARGE_STATION_ID): str,
-                    vol.Required(CONF_CHANNEL_ID): str,
-                }
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Required(CONF_CHARGE_STATION_ID): str,
+                        vol.Required(CONF_CHANNEL_ID): str,
+                    }
+                ),
+                user_input,
             ),
             errors=errors,
-            description_placeholders={
-                "info": "Enter your charge station and channel IDs manually."
-            },
         )
 
     async def _create_entry(
