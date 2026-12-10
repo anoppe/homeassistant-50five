@@ -104,6 +104,9 @@
       "history_transaction_count": {
         "name": "Transactions (30 days)"
       },
+      "lifetime_energy": {
+        "name": "Total Energy"
+      },
       "history_total_energy": {
         "name": "Total Energy (30 days)"
       },
