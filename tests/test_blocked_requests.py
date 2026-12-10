@@ -32,6 +32,7 @@ class AppHeadersTest(unittest.IsolatedAsyncioTestCase):
         await client._execute_query("query")
         headers = session.post.call_args.kwargs["headers"]
         self.assertEqual(headers["User-Agent"], USER_AGENT)
+        self.assertTrue(USER_AGENT.startswith("okhttp/"))
         self.assertEqual(headers["plugz-application-id"], APPLICATION_ID)
         self.assertEqual(headers["Authorization"], f"Bearer {JWT}")
 
