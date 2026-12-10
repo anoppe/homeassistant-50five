@@ -9,10 +9,12 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .api import FiftyFiveApiClient, FiftyFiveApiError, FiftyFiveAuthError
+from .energy_total import LifetimeEnergyTotal
 from .const import CONF_CARD_LABELS, DOMAIN, is_charging_global_status, mask_card_number, normalize_global_status
 
 _LOGGER = logging.getLogger(__name__)
@@ -23,6 +25,14 @@ HISTORY_UPDATE_INTERVAL = timedelta(minutes=10)
 # Rapid polling settings after start/stop actions
 RAPID_POLL_INTERVAL = 10  # seconds
 RAPID_POLL_MAX_ATTEMPTS = 3
+
+ENERGY_TOTAL_STORAGE_VERSION = 1
+ENERGY_TOTAL_SAVE_DELAY = 10  # seconds
+
+
+def energy_total_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+    """Return the storage that keeps the lifetime energy total of a config entry."""
+    return Store(hass, ENERGY_TOTAL_STORAGE_VERSION, f"{DOMAIN}.{entry_id}.energy_total")
 
 
 class FiftyFiveDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -50,6 +60,10 @@ class FiftyFiveDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_action: bool = False
         self._rapid_poll_task: asyncio.Task | None = None
         self._selected_card_id: str | None = None
+        self._energy_total = LifetimeEnergyTotal()
+        self._energy_store = (
+            energy_total_store(hass, config_entry.entry_id) if config_entry else None
+        )
         _LOGGER.debug(
             "Coordinator initialized with update interval: %s seconds, history interval: %s seconds",
             update_interval.total_seconds(),
@@ -79,6 +93,18 @@ class FiftyFiveDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.data["card_labels"] = self.card_labels
             self.async_update_listeners()
 
+    async def async_load_energy_total(self) -> None:
+        """Restore the lifetime energy total saved before a restart."""
+        if self._energy_store is not None:
+            self._energy_total = LifetimeEnergyTotal(await self._energy_store.async_load())
+
+    def _count_history_energy(self, history: list[dict[str, Any]]) -> None:
+        """Add newly finished sessions to the lifetime energy total and save it."""
+        if self._energy_total.add_sessions(history, dt_util.utcnow()) and self._energy_store:
+            self._energy_store.async_delay_save(
+                self._energy_total.as_dict, ENERGY_TOTAL_SAVE_DELAY
+            )
+
     def set_selected_card(self, card_id: str | None) -> None:
         """Set the default charge card ID."""
         self._selected_card_id = card_id
@@ -106,6 +132,7 @@ class FiftyFiveDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 try:
                     self._cached_history = await self.client.get_charging_history()
                     self._last_history_update = now
+                    self._count_history_energy(self._cached_history)
                     _LOGGER.debug("Coordinator: Charging history updated, %d transactions", len(self._cached_history))
                 except FiftyFiveAuthError:
                     raise
@@ -123,6 +150,7 @@ class FiftyFiveDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Add cached history to the data
             data["charging_history"] = self._cached_history
             data["card_labels"] = self.card_labels
+            data["lifetime_energy"] = self._energy_total.total
 
             _LOGGER.debug("Coordinator: Data update successful")
             return data
@@ -134,6 +162,7 @@ class FiftyFiveDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 data = await self.client.get_realtime_data()
                 data["charging_history"] = self._cached_history
                 data["card_labels"] = self.card_labels
+                data["lifetime_energy"] = self._energy_total.total
                 _LOGGER.debug("Coordinator: Data update successful after re-auth")
                 return data
             except FiftyFiveAuthError as auth_err:

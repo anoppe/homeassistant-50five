@@ -317,6 +317,11 @@ def _get_card_history_transactions(
     ]
 
 
+def _get_lifetime_energy(data: dict[str, Any]) -> float | None:
+    """Get the energy of every finished session counted since setup."""
+    return data.get("lifetime_energy")
+
+
 def _get_charge_card_count(data: dict[str, Any]) -> int:
     """Get the number of charge cards."""
     cards = data.get("charge_cards", [])
@@ -418,6 +423,15 @@ SENSOR_DESCRIPTIONS: tuple[FiftyFiveSensorEntityDescription, ...] = (
         icon="mdi:counter",
         state_class=SensorStateClass.TOTAL,
         value_fn=_get_history_transaction_count,
+    ),
+    FiftyFiveSensorEntityDescription(
+        key="lifetime_energy",
+        name="Total Energy",
+        icon="mdi:lightning-bolt",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_fn=_get_lifetime_energy,
     ),
     FiftyFiveSensorEntityDescription(
         key="history_total_energy",

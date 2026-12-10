@@ -16,7 +16,7 @@ from .const import (
     CONF_CUSTOMER_ID,
     CONF_DEFAULT_CARD_ID,
 )
-from .coordinator import FiftyFiveDataUpdateCoordinator
+from .coordinator import FiftyFiveDataUpdateCoordinator, energy_total_store
 from .api import FiftyFiveApiClient
 
 _LOGGER = logging.getLogger(__name__)
@@ -48,6 +48,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         config_entry=entry,
     )
     coordinator.set_selected_card(entry.options.get(CONF_DEFAULT_CARD_ID))
+    await coordinator.async_load_energy_total()
 
     await coordinator.async_config_entry_first_refresh()
 
@@ -75,3 +76,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN].pop(entry.entry_id)
 
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the stored lifetime energy total when the integration is removed."""
+    await energy_total_store(hass, entry.entry_id).async_remove()

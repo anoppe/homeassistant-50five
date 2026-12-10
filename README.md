@@ -22,7 +22,39 @@ This custom integration allows you to monitor and control your 50Five EV charger
 - **Active Transaction Monitoring**: Track energy delivered, duration, and cost during charging
 - **Reservation Status**: View active reservations
 - **Start Transaction**: Button to initiate a charging session
+- **Total Energy**: A lifetime energy total that only goes up, for daily bar charts and the Energy dashboard. See [Total Energy](#total-energy).
 - **Charge cards per car**: Name your charge cards, see which card started the last session and how much energy each card used. See the [charge card guide](docs/charge-cards.md).
+
+## Total Energy
+
+The **Total Energy** sensor adds up the energy of every finished charging session.
+Unlike the *(30 days)* sensors, it never goes down, so Home Assistant can show how
+much was charged per day, week or month.
+
+- **Starting value:** the energy of the last 30 days at the moment you install this
+  version. From then on, each new session is added once.
+- **When energy is counted:** a session is added once it appears in the 50Five
+  charging history, up to 10 minutes after it ends. All of its energy counts at that
+  moment, so a session from 22:00 to 06:00 shows up on the day it ends.
+- **Energy dashboard:** add it under **Settings → Dashboards → Energy → Individual
+  devices**.
+
+A bar per day for the last 30 days:
+
+```yaml
+type: statistics-graph
+title: Charged per day
+entities:
+  - sensor.50five_charger_1234567890_total_energy
+stat_types:
+  - change
+period: day
+chart_type: bar
+days_to_show: 30
+```
+
+Home Assistant builds these statistics once an hour, so the first bars can take up to
+an hour to appear.
 
 ## Installation
 
