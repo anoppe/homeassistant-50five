@@ -51,8 +51,14 @@ During setup, you'll need to provide:
 
 | Field | Description |
 |-------|-------------|
-| **Email** | Your 50Five account email address |
+| **Email / Username** | Your 50Five app username, or your email address if you have no separate username |
 | **Password** | Your 50Five account password |
+
+If no charger is found, check that it is visible in the 50Five mobile app with the
+same login; the integration uses the app's API, not the evc-net.com web portal. If
+it is missing there too, contact 50Five support. An email address that is also used
+as the username is a known cause. The manual form needs internal 50Five IDs, not the
+charger or connector number from the portal.
 
 ### Authentication recovery
 
