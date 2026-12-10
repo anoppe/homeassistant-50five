@@ -83,6 +83,10 @@ CARD_LABEL_MAX_LENGTH = 40
 # Production environment url:
 API_URL = "https://lms.servicelayer.platform-01.plugz.dev/graphql"
 APPLICATION_ID = "27ce6f0c-d987-4d6f-b0a3-aea459a90c1f"
+# Since December 2026 the API's gateway refuses requests (HTTP 403, HTML page) unless
+# they carry the 50Five app's User-Agent, so the integration sends the app's headers.
+USER_AGENT = "PlugzApp/494 CFNetwork/3860.700.1 Darwin/25.6.0"
+ACCEPT_LANGUAGE = "en-GB,en;q=0.9"
 
 # GraphQL Queries
 LOGIN_MUTATION = """
