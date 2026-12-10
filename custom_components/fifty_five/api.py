@@ -123,6 +123,10 @@ class FiftyFiveAuthError(FiftyFiveApiError):
     """Exception for authentication errors."""
 
 
+class FiftyFiveConnectionError(FiftyFiveApiError):
+    """Exception for an unreachable API or an unusable HTTP response."""
+
+
 class FiftyFiveApiClient:
     """API client for 50Five EV Charger."""
 
@@ -239,7 +243,7 @@ class FiftyFiveApiClient:
                     safe_text = _redact_secrets(response_text, payload["variables"])
                     _LOGGER.debug("<<< Body (raw): %s", safe_text[:500])
                     response.raise_for_status()
-                    raise FiftyFiveApiError(f"Invalid JSON response: {safe_text[:100]}")
+                    raise FiftyFiveConnectionError(f"Invalid JSON response: {safe_text[:100]}")
 
                 response.raise_for_status()
 
@@ -263,7 +267,11 @@ class FiftyFiveApiClient:
             # Network problems (connection refused, DNS, timeouts) and HTTP errors are
             # API failures, never authentication failures.
             _LOGGER.debug("<<< REQUEST FAILED [%s]: %s", operation_name or "unnamed", err)
-            raise FiftyFiveApiError(f"Request failed: {err or type(err).__name__}") from err
+            message = f"Request failed: {err or type(err).__name__}"
+            if isinstance(err, aiohttp.ClientResponseError) and 400 <= err.status < 500:
+                # The API was reached but rejected the request, e.g. because of an invalid ID.
+                raise FiftyFiveApiError(message) from err
+            raise FiftyFiveConnectionError(message) from err
 
     async def authenticate(self) -> bool:
         """Authenticate with the API and extract customer ID from JWT."""
@@ -309,7 +317,7 @@ class FiftyFiveApiClient:
             operation_name="GetCustomerChargeStations",
         )
         
-        charge_stations = data.get("getCustomerChargeStations", [])
+        charge_stations = data.get("getCustomerChargeStations") or []
         _LOGGER.debug("Discovered %d charge stations", len(charge_stations))
         return charge_stations
 
@@ -530,17 +538,3 @@ class FiftyFiveApiClient:
         data["charging_history"] = charging_history
         _LOGGER.debug("All data fetch complete. History count: %d", len(charging_history))
         return data
-
-    async def test_connection(self) -> bool:
-        """Test the connection to the API."""
-        _LOGGER.debug("Testing connection to 50Five API...")
-        try:
-            await self.authenticate()
-            # Only test overview if we have a charge station configured
-            if self._charge_station_id:
-                await self.get_charge_station_overview()
-            _LOGGER.debug("Connection test successful")
-            return True
-        except FiftyFiveApiError as err:
-            _LOGGER.debug("Connection test failed: %s", err)
-            return False
