@@ -12,7 +12,6 @@ import aiohttp
 
 from .const import (
     API_URL,
-    ACCEPT_LANGUAGE,
     APPLICATION_ID,
     USER_AGENT,
     GLOBAL_STATUS_CHARGING,
@@ -190,8 +189,6 @@ class FiftyFiveApiClient:
             "Content-Type": "application/json",
             "plugz-application-id": APPLICATION_ID,
             "User-Agent": USER_AGENT,
-            "Accept": "*/*",
-            "Accept-Language": ACCEPT_LANGUAGE,
         }
 
         _LOGGER.debug("Using APPLICATION_ID: %s", APPLICATION_ID)
