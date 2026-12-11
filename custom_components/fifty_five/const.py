@@ -84,9 +84,9 @@ CARD_LABEL_MAX_LENGTH = 40
 API_URL = "https://lms.servicelayer.platform-01.plugz.dev/graphql"
 APPLICATION_ID = "27ce6f0c-d987-4d6f-b0a3-aea459a90c1f"
 # Since December 2026 the API's gateway refuses requests (HTTP 403) whose TLS fingerprint
-# doesn't belong to the 50Five app (see http.py). The okhttp User-Agent is accepted over the
-# iOS TLS fingerprint curl_cffi presents.
-USER_AGENT = "okhttp/4.9.2"
+# doesn't fit the User-Agent of the 50Five iOS app. http.py presents the iOS TLS fingerprint,
+# so this is the iOS app's User-Agent.
+USER_AGENT = "PlugzApp/494 CFNetwork/3860.700.1 Darwin/25.6.0"
 
 # GraphQL Queries
 LOGIN_MUTATION = """
