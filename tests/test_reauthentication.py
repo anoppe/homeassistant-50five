@@ -237,7 +237,7 @@ class ReauthenticationFlowTest(HomeAssistantTest):
             patch("custom_components.fifty_five.config_flow.FiftyFiveApiClient", return_value=self.client)
         )
         self.enterContext(
-            patch("custom_components.fifty_five.config_flow.async_get_clientsession", return_value=MagicMock())
+            patch("custom_components.fifty_five.config_flow.ImpersonatedSession", return_value=MagicMock())
         )
 
     async def test_reauth_shows_credentials_form(self) -> None:
