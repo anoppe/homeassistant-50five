@@ -31,7 +31,7 @@ class SetupErrorsTest(unittest.IsolatedAsyncioTestCase):
         self.client.get_charge_station_overview = AsyncMock(return_value={"id": "station"})
         self.client.get_charge_station_channel = AsyncMock(return_value={"id": "channel"})
         self.enterContext(patch.object(config_flow, "FiftyFiveApiClient", return_value=self.client))
-        self.enterContext(patch.object(config_flow, "async_get_clientsession"))
+        self.enterContext(patch.object(config_flow, "ImpersonatedSession"))
         self.flow = config_flow.ConfigFlow()
         self.flow.hass = MagicMock()
         self.flow.context = {"source": "user"}
