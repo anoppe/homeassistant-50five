@@ -13,5 +13,5 @@
   "requirements": [
     "curl_cffi>=0.13.0"
   ],
-  "version": "1.5.2"
+  "version": "1.5.3"
 }
