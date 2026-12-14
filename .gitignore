@@ -17,3 +17,4 @@ Thumbs.db
 # Secrets (create secrets.yaml for sensitive data)
 config/secrets.yaml
 
+app_unpacked/
