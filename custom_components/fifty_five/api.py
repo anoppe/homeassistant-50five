@@ -510,7 +510,7 @@ class FiftyFiveApiClient:
             return False
 
     async def get_realtime_data(self) -> dict[str, Any]:
-        """Get realtime charger data (without charging history)."""
+        """Get realtime charger data (without charging history or charge cards)."""
         _LOGGER.debug("Fetching realtime charger data...")
         overview = await self.get_charge_station_overview()
         channel = await self.get_charge_station_channel()
@@ -528,8 +528,6 @@ class FiftyFiveApiClient:
             )
             active_transaction = None
 
-        charge_cards = await self.get_charge_cards()
-
         result = {
             "overview": overview,
             "channel": channel,
@@ -537,13 +535,11 @@ class FiftyFiveApiClient:
             "charge_station_id": self._charge_station_id,
             "channel_id": self._channel_id,
             "customer_id": self._customer_id,
-            "charge_cards": charge_cards,
         }
-        _LOGGER.debug("Realtime data fetch complete. Summary: overview=%s, channel_status=%s, has_transaction=%s, cards=%d",
+        _LOGGER.debug("Realtime data fetch complete. Summary: overview=%s, channel_status=%s, has_transaction=%s",
             bool(overview),
             normalize_global_status(channel.get("globalStatus")) if channel else None,
             active_transaction is not None,
-            len(charge_cards),
         )
         return result
 
@@ -551,6 +547,7 @@ class FiftyFiveApiClient:
         """Get all charger data including charging history."""
         _LOGGER.debug("Fetching all charger data...")
         data = await self.get_realtime_data()
+        data["charge_cards"] = await self.get_charge_cards()
         charging_history = await self.get_charging_history()
         data["charging_history"] = charging_history
         _LOGGER.debug("All data fetch complete. History count: %d", len(charging_history))

@@ -145,6 +145,7 @@ class CoordinatorAuthenticationTest(HomeAssistantTest):
         self.client.authenticate = AsyncMock(return_value=True)
         self.client.get_realtime_data = AsyncMock(return_value={"channel": {}})
         self.client.get_charging_history = AsyncMock(return_value=[])
+        self.client.get_charge_cards = AsyncMock(return_value=[])
         self.coordinator = FiftyFiveDataUpdateCoordinator(
             self.hass, self.client, timedelta(seconds=30)
         )
