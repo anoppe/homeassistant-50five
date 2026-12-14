@@ -105,6 +105,7 @@ class CoordinatorLifetimeEnergyTest(unittest.IsolatedAsyncioTestCase):
         self.client = MagicMock()
         self.client.get_realtime_data = AsyncMock(side_effect=lambda: {})
         self.client.get_charging_history = AsyncMock(return_value=HISTORY)
+        self.client.get_charge_cards = AsyncMock(return_value=[])
         entry = MagicMock(entry_id="entry", options={})
         self.coordinator = FiftyFiveDataUpdateCoordinator(
             self.hass, self.client, timedelta(seconds=30), config_entry=entry
