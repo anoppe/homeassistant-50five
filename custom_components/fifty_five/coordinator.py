@@ -19,8 +19,12 @@ from .const import CONF_CARD_LABELS, DOMAIN, is_charging_global_status, mask_car
 
 _LOGGER = logging.getLogger(__name__)
 
-# Charging history is fetched less frequently (every 10 minutes)
+# Charging history and charge cards change rarely, so they are fetched every 10 minutes
 HISTORY_UPDATE_INTERVAL = timedelta(minutes=10)
+
+# Poll slowly while nothing is happening; the configured interval applies while
+# charging and while waiting for a start/stop to take effect.
+IDLE_UPDATE_INTERVAL = timedelta(minutes=2)
 
 # Rapid polling settings after start/stop actions
 RAPID_POLL_INTERVAL = 10  # seconds
@@ -55,8 +59,10 @@ class FiftyFiveDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=update_interval,
         )
         self.client = client
+        self._active_update_interval = update_interval
         self._last_history_update: datetime | None = None
         self._cached_history: list[dict[str, Any]] = []
+        self._cached_cards: list[dict[str, Any]] = []
         self._pending_action: bool = False
         self._rapid_poll_task: asyncio.Task | None = None
         self._selected_card_id: str | None = None
@@ -128,30 +134,17 @@ class FiftyFiveDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
             if should_update_history:
-                _LOGGER.debug("Coordinator: Fetching charging history (interval reached)")
-                try:
-                    self._cached_history = await self.client.get_charging_history()
-                    self._last_history_update = now
-                    self._count_history_energy(self._cached_history)
-                    _LOGGER.debug("Coordinator: Charging history updated, %d transactions", len(self._cached_history))
-                except FiftyFiveAuthError:
-                    raise
-                except FiftyFiveApiError as err:
-                    _LOGGER.warning("Coordinator: Failed to fetch charging history: %s", err)
-                    # Keep using cached history on error
+                _LOGGER.debug("Coordinator: Fetching charging history and cards (interval reached)")
+                await self._async_update_slow_data(now)
             else:
                 time_until_next = HISTORY_UPDATE_INTERVAL - (now - self._last_history_update)
                 _LOGGER.debug(
-                    "Coordinator: Using cached charging history (%d transactions), next update in %s",
+                    "Coordinator: Using cached charging history (%d transactions) and cards, next update in %s",
                     len(self._cached_history),
                     time_until_next,
                 )
 
-            # Add cached history to the data
-            data["charging_history"] = self._cached_history
-            data["card_labels"] = self.card_labels
-            data["lifetime_energy"] = self._energy_total.total
-
+            self._add_cached_data(data)
             _LOGGER.debug("Coordinator: Data update successful")
             return data
         except FiftyFiveAuthError as err:
@@ -160,9 +153,7 @@ class FiftyFiveDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             try:
                 await self.client.authenticate()
                 data = await self.client.get_realtime_data()
-                data["charging_history"] = self._cached_history
-                data["card_labels"] = self.card_labels
-                data["lifetime_energy"] = self._energy_total.total
+                self._add_cached_data(data)
                 _LOGGER.debug("Coordinator: Data update successful after re-auth")
                 return data
             except FiftyFiveAuthError as auth_err:
@@ -175,6 +166,50 @@ class FiftyFiveDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except FiftyFiveApiError as err:
             _LOGGER.debug("Coordinator: Data update failed: %s", err)
             raise UpdateFailed(f"Error fetching data: {err}") from err
+
+    async def _async_update_slow_data(self, now: datetime) -> None:
+        """Refresh charging history and charge cards, keeping the cache on errors."""
+        try:
+            self._cached_history = await self.client.get_charging_history()
+            self._last_history_update = now
+            self._count_history_energy(self._cached_history)
+            _LOGGER.debug("Coordinator: Charging history updated, %d transactions", len(self._cached_history))
+        except FiftyFiveAuthError:
+            raise
+        except FiftyFiveApiError as err:
+            _LOGGER.warning("Coordinator: Failed to fetch charging history: %s", err)
+
+        try:
+            self._cached_cards = await self.client.get_charge_cards()
+        except FiftyFiveAuthError:
+            raise
+        except FiftyFiveApiError as err:
+            _LOGGER.warning("Coordinator: Failed to fetch charge cards: %s", err)
+
+    def _add_cached_data(self, data: dict[str, Any]) -> None:
+        """Add cached and local data, and pick the poll interval for the new state."""
+        data["charging_history"] = self._cached_history
+        data["charge_cards"] = self._cached_cards
+        data["card_labels"] = self.card_labels
+        data["lifetime_energy"] = self._energy_total.total
+        self._set_update_interval(data)
+
+    def _set_update_interval(self, data: dict[str, Any]) -> None:
+        """Poll at the configured rate while charging or busy, slower when idle."""
+        channel_status = normalize_global_status((data.get("channel") or {}).get("globalStatus"))
+        active = (
+            self._pending_action
+            or data.get("active_transaction") is not None
+            or is_charging_global_status(channel_status)
+        )
+        interval = (
+            self._active_update_interval
+            if active
+            else max(IDLE_UPDATE_INTERVAL, self._active_update_interval)
+        )
+        if interval != self.update_interval:
+            _LOGGER.debug("Coordinator: Poll interval set to %s", interval)
+            self.update_interval = interval
 
     async def _rapid_poll_until_state_change(self, expected_charging: bool) -> None:
         """Poll for state changes after start/stop using event-driven waits."""
