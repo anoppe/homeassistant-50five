@@ -10,7 +10,7 @@ from custom_components.fifty_five.api import (
     FiftyFiveAuthError,
     FiftyFiveConnectionError,
 )
-from custom_components.fifty_five.const import APPLICATION_ID, USER_AGENT
+from custom_components.fifty_five.const import USER_AGENT
 
 JWT = "eyJhbGciOiJSUzUxMiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJl"
 NGINX_403 = "<html><head><title>403 Forbidden</title></head></html>"
@@ -33,7 +33,7 @@ class AppHeadersTest(unittest.IsolatedAsyncioTestCase):
         headers = session.post.call_args.kwargs["headers"]
         self.assertEqual(headers["User-Agent"], USER_AGENT)
         self.assertTrue(USER_AGENT.startswith("PlugzApp/"))
-        self.assertEqual(headers["plugz-application-id"], APPLICATION_ID)
+        self.assertEqual(headers["plugz-application-id"], client.device_uid)
         self.assertEqual(headers["Authorization"], f"Bearer {JWT}")
 
 

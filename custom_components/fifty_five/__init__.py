@@ -7,6 +7,7 @@ from datetime import timedelta
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from .http import ImpersonatedSession
 
 from .const import (
@@ -15,9 +16,10 @@ from .const import (
     CONF_CHANNEL_ID,
     CONF_CUSTOMER_ID,
     CONF_DEFAULT_CARD_ID,
+    CONF_DEVICE_UID,
 )
 from .coordinator import FiftyFiveDataUpdateCoordinator, energy_total_store
-from .api import FiftyFiveApiClient
+from .api import FiftyFiveApiClient, FiftyFiveApiError, FiftyFiveAuthError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,7 +41,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         charge_station_id=entry.data[CONF_CHARGE_STATION_ID],
         channel_id=entry.data[CONF_CHANNEL_ID],
         customer_id=entry.data.get(CONF_CUSTOMER_ID),
+        device_uid=entry.data.get(CONF_DEVICE_UID),
     )
+
+    if not entry.data.get(CONF_DEVICE_UID):
+        # Installed before every installation had its own id.
+        await _async_register_installation(hass, entry, client)
 
     coordinator = FiftyFiveDataUpdateCoordinator(
         hass=hass,
@@ -59,6 +66,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
     return True
+
+
+async def _async_register_installation(
+    hass: HomeAssistant, entry: ConfigEntry, client: FiftyFiveApiClient
+) -> None:
+    """Register an existing installation with 50Five and remember its id."""
+    try:
+        await client.register_application()
+    except FiftyFiveAuthError as err:
+        raise ConfigEntryAuthFailed(
+            "Authentication failed; please reauthenticate with 50Five"
+        ) from err
+    except FiftyFiveApiError as err:
+        raise ConfigEntryNotReady(f"Registering with 50Five failed: {err}") from err
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_DEVICE_UID: client.device_uid}
+    )
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:

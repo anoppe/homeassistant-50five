@@ -27,6 +27,7 @@ class SetupErrorsTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.client = MagicMock(customer_id="customer")
         self.client.authenticate = AsyncMock(return_value=True)
+        self.client.register_application = AsyncMock()
         self.client.discover_charge_stations = AsyncMock(return_value=[])
         self.client.get_charge_station_overview = AsyncMock(return_value={"id": "station"})
         self.client.get_charge_station_channel = AsyncMock(return_value={"id": "channel"})

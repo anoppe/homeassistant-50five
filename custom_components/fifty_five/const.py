@@ -73,6 +73,9 @@ CONF_CHARGE_STATION_ID = "charge_station_id"
 CONF_CHANNEL_ID = "channel_id"
 CONF_CUSTOMER_ID = "customer_id"
 CONF_DEFAULT_CARD_ID = "default_card_id"
+# Id under which this installation is registered with 50Five. It is sent with every request
+# as plugz-application-id, so installations must never share one.
+CONF_DEVICE_UID = "device_uid"
 # User-chosen card names, keyed by the card's internal id (never the card number).
 CONF_CARD_LABELS = "card_labels"
 CARD_LABEL_MAX_LENGTH = 40
@@ -82,13 +85,24 @@ CARD_LABEL_MAX_LENGTH = 40
 # API_URL = "https://lms.servicelayer.platform-test.plugz.dev/graphql"
 # Production environment url:
 API_URL = "https://lms.servicelayer.platform-01.plugz.dev/graphql"
-APPLICATION_ID = "27ce6f0c-d987-4d6f-b0a3-aea459a90c1f"
 # Since December 2026 the API's gateway refuses requests (HTTP 403) whose TLS fingerprint
 # doesn't fit the User-Agent of the 50Five iOS app. http.py presents the iOS TLS fingerprint,
 # so this is the iOS app's User-Agent.
 USER_AGENT = "PlugzApp/494 CFNetwork/3860.700.1 Darwin/25.6.0"
 
+# How this installation identifies itself when it registers with 50Five. The API requires a
+# DeviceType and IOS is the only value known to exist; the other fields say what it really is.
+DEVICE_TYPE = "IOS"
+DEVICE_MODEL_NAME = "Home Assistant"
+DEVICE_MANUFACTURER = "Home Assistant"
+
 # GraphQL Queries
+REGISTER_APPLICATION_MUTATION = """
+mutation RegisterApplication($uid: String!, $deviceType: DeviceType!, $deviceModelName: String!, $pushNotificationToken: String, $appVersion: String, $deviceManufacturer: String, $deviceVersion: String, $externalCustomerId: String, $externalUsergroupId: String, $externalAppProviderId: String) {
+    registerApplication(uid: $uid deviceType: $deviceType deviceModelName: $deviceModelName pushNotificationToken: $pushNotificationToken appVersion: $appVersion deviceManufacturer: $deviceManufacturer deviceVersion: $deviceVersion externalCustomerId: $externalCustomerId externalUsergroupId: $externalUsergroupId externalAppProviderId: $externalAppProviderId)
+}
+"""
+
 LOGIN_MUTATION = """
 mutation LoginFiftyFive($email: String!, $password: String!) {
     loginFiftyFive(email: $email, password: $password) {

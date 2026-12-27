@@ -5,17 +5,22 @@ import base64
 import json
 import logging
 import re
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import aiohttp
+from homeassistant.const import __version__ as HA_VERSION
 
 from .const import (
     API_URL,
-    APPLICATION_ID,
+    DEVICE_MANUFACTURER,
+    DEVICE_MODEL_NAME,
+    DEVICE_TYPE,
     USER_AGENT,
     GLOBAL_STATUS_CHARGING,
     LOGIN_MUTATION,
+    REGISTER_APPLICATION_MUTATION,
     GET_CHARGE_STATION_OVERVIEW,
     GET_CHARGE_STATION_CHANNEL,
     LMS_ACTIVE_TRANSACTION,
@@ -43,6 +48,8 @@ def _sanitize_payload_for_logging(payload: dict[str, Any]) -> dict[str, Any]:
         variables = sanitized["variables"].copy()
         if "password" in variables:
             variables["password"] = "***REDACTED***"
+        if "uid" in variables:
+            variables["uid"] = REDACTED
         if variables.get("card"):
             variables["card"] = mask_card_number(variables["card"])
         if "email" in variables:
@@ -146,8 +153,11 @@ class FiftyFiveApiClient:
         charge_station_id: str | None = None,
         channel_id: str | None = None,
         customer_id: str | None = None,
+        device_uid: str | None = None,
     ) -> None:
         """Initialize the API client."""
+        # Identifies this installation; see register_application.
+        self._device_uid = device_uid or str(uuid.uuid4())
         self._session = session
         self._email = email
         self._password = password
@@ -187,11 +197,9 @@ class FiftyFiveApiClient:
         # Always include plugz-application-id header for all requests
         headers = {
             "Content-Type": "application/json",
-            "plugz-application-id": APPLICATION_ID,
+            "plugz-application-id": self._device_uid,
             "User-Agent": USER_AGENT,
         }
-
-        _LOGGER.debug("Using APPLICATION_ID: %s", APPLICATION_ID)
 
         if authenticated:
             if not self._access_token:
@@ -209,7 +217,13 @@ class FiftyFiveApiClient:
         # Debug log the request (with sanitized auth header)
         sanitized_payload = _sanitize_payload_for_logging(payload)
         sanitized_headers = {
-            k: ("Bearer " + REDACTED if k == "Authorization" and v else v)
+            k: (
+                "Bearer " + REDACTED
+                if k == "Authorization" and v
+                else REDACTED
+                if k == "plugz-application-id"
+                else v
+            )
             for k, v in headers.items()
         }
         _LOGGER.debug(
@@ -324,6 +338,29 @@ class FiftyFiveApiClient:
         except aiohttp.ClientError as err:
             _LOGGER.debug("Authentication request failed: %s", err)
             raise FiftyFiveAuthError(f"Authentication failed: {err}") from err
+
+    @property
+    def device_uid(self) -> str:
+        """Return the id this installation registers and sends requests with."""
+        return self._device_uid
+
+    async def register_application(self) -> None:
+        """Register this installation's id with 50Five, as the app does after login."""
+        if not self._customer_id:
+            await self.authenticate()
+
+        await self._execute_query(
+            query=REGISTER_APPLICATION_MUTATION,
+            variables={
+                "uid": self._device_uid,
+                "deviceType": DEVICE_TYPE,
+                "deviceModelName": DEVICE_MODEL_NAME,
+                "deviceManufacturer": DEVICE_MANUFACTURER,
+                "deviceVersion": HA_VERSION,
+                "externalCustomerId": self._customer_id,
+            },
+            operation_name="RegisterApplication",
+        )
 
     async def discover_charge_stations(self) -> list[dict[str, Any]]:
         """Discover charge stations for the authenticated user."""

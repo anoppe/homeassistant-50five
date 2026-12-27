@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import Any
 
 import voluptuous as vol
@@ -25,6 +26,7 @@ from .const import (
     CONF_CHANNEL_ID,
     CONF_CHARGE_STATION_ID,
     CONF_CUSTOMER_ID,
+    CONF_DEVICE_UID,
     DOMAIN,
     charge_card_label,
 )
@@ -60,6 +62,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._email: str | None = None
         self._password: str | None = None
         self._customer_id: str | None = None
+        # One id per installation, reused when the user retries a step.
+        self._device_uid = str(uuid.uuid4())
         self._charge_stations: list[dict[str, Any]] = []
         # Why automatic discovery fell back to manual entry (a translation error key).
         self._manual_reason: str | None = None
@@ -82,6 +86,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 password=user_input[CONF_PASSWORD],
                 charge_station_id=entry.data[CONF_CHARGE_STATION_ID],
                 channel_id=entry.data[CONF_CHANNEL_ID],
+                device_uid=entry.data.get(CONF_DEVICE_UID),
             )
             try:
                 await client.authenticate()
@@ -132,6 +137,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     session=session,
                     email=self._email,
                     password=self._password,
+                    device_uid=self._device_uid,
                 )
 
                 # Authenticate and get customer ID
@@ -141,6 +147,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if not self._customer_id:
                     errors["base"] = "no_customer_id"
                 else:
+                    await client.register_application()
                     # Try to discover charge stations
                     try:
                         self._charge_stations = await client.discover_charge_stations()
@@ -268,6 +275,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     charge_station_id=charge_station_id,
                     channel_id=channel_id,
                     customer_id=self._customer_id,
+                    device_uid=self._device_uid,
                 )
 
                 if error := await self._async_validate_charger(client):
@@ -317,6 +325,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONF_CHARGE_STATION_ID: charge_station_id,
                 CONF_CHANNEL_ID: channel_id,
                 CONF_CUSTOMER_ID: self._customer_id,
+                CONF_DEVICE_UID: self._device_uid,
             },
         )
 
