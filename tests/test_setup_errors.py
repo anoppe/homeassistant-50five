@@ -5,7 +5,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import aiohttp
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.data_entry_flow import AbortFlow
 
@@ -32,7 +31,7 @@ class SetupErrorsTest(unittest.IsolatedAsyncioTestCase):
         self.client.get_charge_station_overview = AsyncMock(return_value={"id": "station"})
         self.client.get_charge_station_channel = AsyncMock(return_value={"id": "channel"})
         self.enterContext(patch.object(config_flow, "FiftyFiveApiClient", return_value=self.client))
-        self.enterContext(patch.object(config_flow, "ImpersonatedSession"))
+        self.enterContext(patch.object(config_flow, "async_get_session"))
         self.flow = config_flow.ConfigFlow()
         self.flow.hass = MagicMock()
         self.flow.context = {"source": "user"}
@@ -119,13 +118,9 @@ class SetupErrorsTest(unittest.IsolatedAsyncioTestCase):
 
 class ApiErrorTypeTest(unittest.IsolatedAsyncioTestCase):
     def _client(self, status: int, body: str) -> FiftyFiveApiClient:
-        response = MagicMock(status=status, text=AsyncMock(return_value=body))
-        if status >= 400:
-            response.raise_for_status.side_effect = aiohttp.ClientResponseError(
-                MagicMock(), (), status=status
-            )
+        response = MagicMock(status_code=status, text=body)
         session = MagicMock()
-        session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+        session.post = AsyncMock(return_value=response)
         client = FiftyFiveApiClient(session, "user", "password")
         client._access_token = "valid"
         return client
@@ -135,6 +130,9 @@ class ApiErrorTypeTest(unittest.IsolatedAsyncioTestCase):
             (200, '{"errors": [{"message": "boom"}]}', FiftyFiveApiError),
             (400, '{"errors": [{"message": "bad id"}]}', FiftyFiveApiError),
             (503, "down", FiftyFiveConnectionError),
+            (500, '{"errors": [{"message": "boom"}]}', FiftyFiveConnectionError),
+            (500, '{"errors": [{"message": "Unauthorized"}]}', FiftyFiveAuthError),
+            (500, '{"data": null}', FiftyFiveConnectionError),
             (200, "<html>", FiftyFiveConnectionError),
         ):
             with self.subTest(status=status, body=body):

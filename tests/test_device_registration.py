@@ -1,5 +1,6 @@
 """Tests that a new installation registers itself with 50Five."""
 
+import json
 import unittest
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -18,6 +19,7 @@ from custom_components.fifty_five.const import (
     CONF_CHANNEL_ID,
     CONF_CHARGE_STATION_ID,
     CONF_DEVICE_UID,
+    DEVICE_MODEL_NAME,
 )
 
 CREDENTIALS = {config_flow.EMAIL_USERNAME: "user", CONF_PASSWORD: "password"}
@@ -36,7 +38,7 @@ class SetupRegistrationTest(unittest.IsolatedAsyncioTestCase):
         self.client_class = self.enterContext(
             patch.object(config_flow, "FiftyFiveApiClient", return_value=self.client)
         )
-        self.enterContext(patch.object(config_flow, "ImpersonatedSession"))
+        self.enterContext(patch.object(config_flow, "async_get_session"))
         self.flow = self._flow()
 
     def _flow(self) -> config_flow.ConfigFlow:
@@ -105,10 +107,10 @@ class ExistingInstallationTest(unittest.IsolatedAsyncioTestCase):
 class RegisterApplicationTest(unittest.IsolatedAsyncioTestCase):
     async def test_registers_the_id_that_requests_use(self) -> None:
         response = MagicMock(
-            status=200, text=AsyncMock(return_value='{"data": {"registerApplication": true}}')
+            status_code=200, text='{"data": {"registerApplication": true}}'
         )
         session = MagicMock()
-        session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+        session.post = AsyncMock(return_value=response)
         client = FiftyFiveApiClient(
             session, "user", "password", customer_id="customer", device_uid="my-device-uid"
         )
@@ -118,10 +120,10 @@ class RegisterApplicationTest(unittest.IsolatedAsyncioTestCase):
             await client.register_application()
 
         request = session.post.call_args.kwargs
-        variables = request["json"]["variables"]
+        variables = json.loads(request["data"])["variables"]
         self.assertEqual(variables["uid"], "my-device-uid")
         self.assertEqual(request["headers"]["plugz-application-id"], "my-device-uid")
-        self.assertEqual(variables["deviceModelName"], "Home Assistant")
+        self.assertEqual(variables["deviceModelName"], DEVICE_MODEL_NAME)
         self.assertEqual(variables["externalCustomerId"], "customer")
         self.assertNotIn("my-device-uid", "\n".join(logs.output))
 

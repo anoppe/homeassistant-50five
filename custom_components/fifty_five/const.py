@@ -85,16 +85,29 @@ CARD_LABEL_MAX_LENGTH = 40
 # API_URL = "https://lms.servicelayer.platform-test.plugz.dev/graphql"
 # Production environment url:
 API_URL = "https://lms.servicelayer.platform-01.plugz.dev/graphql"
-# Since December 2026 the API's gateway refuses requests (HTTP 403) whose TLS fingerprint
-# doesn't fit the User-Agent of the 50Five iOS app. http.py presents the iOS TLS fingerprint,
-# so this is the iOS app's User-Agent.
-USER_AGENT = "PlugzApp/494 CFNetwork/3860.700.1 Darwin/25.6.0"
+APP_VERSION = "1.56.0"
+USER_AGENT = f"50five/{APP_VERSION}"
 
 # How this installation identifies itself when it registers with 50Five. The API requires a
 # DeviceType and IOS is the only value known to exist; the other fields say what it really is.
-DEVICE_TYPE = "IOS"
-DEVICE_MODEL_NAME = "Home Assistant"
-DEVICE_MANUFACTURER = "Home Assistant"
+DEVICE_TYPE = "ANDROID"
+DEVICE_MODEL_NAME = "exynos2100"
+DEVICE_MANUFACTURER = "samsung"
+
+# JA3 of the app's own ClientHello (Android TLS stack through OkHttp), as captured:
+# TLSVersion,Ciphers,Extensions,SupportedGroups,PointFormats
+TLS_JA3 = (
+    "771,"
+    "4865-4866-4867-49195-49196-52393-49199-49200-52392-49171-49172-156-157-47-53,"
+    "0-23-65281-10-11-35-16-5-13-51-45-43-21,"
+    "29-23-24,"
+    "0"
+)
+# OkHttp's HTTP/2 fingerprint: SETTINGS INITIAL_WINDOW_SIZE 16 MiB, connection
+# WINDOW_UPDATE 16711681, no PRIORITY frames, pseudo-header order :method :path
+# :authority :scheme.
+HTTP2_AKAMAI = "4:16777216|16711681|0|m,p,a,s"
+REQUEST_TIMEOUT = 30
 
 # GraphQL Queries
 REGISTER_APPLICATION_MUTATION = """

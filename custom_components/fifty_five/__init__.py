@@ -8,7 +8,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from .http import ImpersonatedSession
 
 from .const import (
     DOMAIN,
@@ -20,6 +19,7 @@ from .const import (
 )
 from .coordinator import FiftyFiveDataUpdateCoordinator, energy_total_store
 from .api import FiftyFiveApiClient, FiftyFiveApiError, FiftyFiveAuthError
+from .session import async_get_session
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up 50Five EV Charger from a config entry."""
     hass.data.setdefault(DOMAIN, {})
 
-    session = ImpersonatedSession()
+    session = async_get_session(hass)
 
     client = FiftyFiveApiClient(
         session=session,

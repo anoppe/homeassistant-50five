@@ -9,9 +9,9 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.data_entry_flow import AbortFlow, FlowResult
-from .http import ImpersonatedSession
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
+from . import async_get_session
 from .api import (
     FiftyFiveApiClient,
     FiftyFiveApiError,
@@ -81,7 +81,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             client = FiftyFiveApiClient(
-                session=ImpersonatedSession(),
+                session=async_get_session(self.hass),
                 email=user_input[CONF_EMAIL],
                 password=user_input[CONF_PASSWORD],
                 charge_station_id=entry.data[CONF_CHARGE_STATION_ID],
@@ -132,7 +132,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             self._password = user_input[CONF_PASSWORD]
 
             try:
-                session = ImpersonatedSession()
+                session = async_get_session(self.hass)
                 client = FiftyFiveApiClient(
                     session=session,
                     email=self._email,
@@ -267,7 +267,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             channel_id = user_input[CONF_CHANNEL_ID].strip()
 
             try:
-                session = ImpersonatedSession()
+                session = async_get_session(self.hass)
                 client = FiftyFiveApiClient(
                     session=session,
                     email=self._email,

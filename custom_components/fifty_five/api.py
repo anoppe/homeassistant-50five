@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import aiohttp
+from curl_cffi.requests import AsyncSession, RequestsError
 from homeassistant.const import __version__ as HA_VERSION
 
 from .const import (
@@ -31,7 +32,7 @@ from .const import (
     GET_CUSTOMER_CHARGE_CARDS,
     is_charging_global_status,
     mask_card_number,
-    normalize_global_status,
+    normalize_global_status, TLS_JA3, HTTP2_AKAMAI, REQUEST_TIMEOUT,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,6 +41,20 @@ HISTORY_ITEMS_PER_PAGE = 30
 # Safety cap on history paging (HISTORY_ITEMS_PER_PAGE * HISTORY_MAX_PAGES sessions).
 HISTORY_MAX_PAGES = 20
 
+def create_session() -> AsyncSession:
+    """Create an HTTP session whose TLS and HTTP/2 fingerprint match the Android app.
+
+    The 50Five gateway rejects Python's own ClientHello (aiohttp/OpenSSL) with
+    HTTP 403, whatever the headers. curl_cffi (BoringSSL) can send the app's exact
+    ClientHello. Certificate and hostname verification stay enabled (certifi CA bundle).
+    """
+    return AsyncSession(
+        ja3=TLS_JA3,
+        akamai=HTTP2_AKAMAI,
+        extra_fp={"tls_grease": False, "tls_permute_extensions": False},
+        default_headers=False,
+        timeout=REQUEST_TIMEOUT,
+    )
 
 def _sanitize_payload_for_logging(payload: dict[str, Any]) -> dict[str, Any]:
     """Sanitize payload for logging by masking sensitive data."""
@@ -147,7 +162,7 @@ class FiftyFiveApiClient:
 
     def __init__(
         self,
-        session: aiohttp.ClientSession,
+        session: AsyncSession,
         email: str,
         password: str,
         charge_station_id: str | None = None,
@@ -194,32 +209,35 @@ class FiftyFiveApiClient:
         authenticated: bool = True,
     ) -> dict[str, Any]:
         """Execute a GraphQL query."""
-        # Always include plugz-application-id header for all requests
-        headers = {
-            "Content-Type": "application/json",
-            "plugz-application-id": self._device_uid,
-            "User-Agent": USER_AGENT,
-        }
+        if authenticated and not self._access_token:
+            await self.authenticate()
 
-        if authenticated:
-            if not self._access_token:
-                await self.authenticate()
-            headers["Authorization"] = f"Bearer {self._access_token}"
-
-        payload = {
-            "query": query,
-            "variables": variables or {},
-        }
-
+        # Same headers, in the same order, as the Android app (taken from a capture of
+        # app 50five/1.56.0): accept, authorization, plugz-application-id, user-agent,
+        # content-type, content-length, accept-encoding. The body is compact JSON with
+        # the keys operationName, variables, query, like the app's.
+        payload: dict[str, Any] = {}
         if operation_name:
             payload["operationName"] = operation_name
+        payload["variables"] = variables or {}
+        payload["query"] = query
+        body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+
+        headers = {"Accept": "*/*"}
+        if authenticated:
+            headers["Authorization"] = f"Bearer {self._access_token}"
+        headers["plugz-application-id"] = self._device_uid
+        headers["User-Agent"] = USER_AGENT
+        headers["Content-Type"] = "application/json"
+        headers["Content-Length"] = str(len(body))
+        headers["Accept-Encoding"] = "gzip"
 
         # Debug log the request (with sanitized auth header)
         sanitized_payload = _sanitize_payload_for_logging(payload)
         sanitized_headers = {
             k: (
                 "Bearer " + REDACTED
-                if k == "Authorization" and v
+                if k == "Authorization"
                 else REDACTED
                 if k == "plugz-application-id"
                 else v
@@ -230,79 +248,90 @@ class FiftyFiveApiClient:
             ">>> REQUEST [%s] to %s",
             operation_name or "unnamed",
             API_URL,
-        )
+            )
         _LOGGER.debug(">>> Headers: %s", sanitized_headers)
         _LOGGER.debug(">>> Payload: %s", json.dumps(sanitized_payload, indent=2))
 
 
         try:
-            async with self._session.post(
-                API_URL, json=payload, headers=headers
-            ) as response:
-                status_code = response.status
-                if status_code in (401, 403):
-                    self._access_token = None
-                    content_type = response.headers.get("Content-Type", "")
-                    if "html" in content_type.lower():
-                        # The web server in front of the API refused the request (an
-                        # HTML error page); the credentials were never checked, so this
-                        # is a temporary failure, not a reason to ask for new ones.
-                        raise FiftyFiveConnectionError(
-                            f"Request blocked by the 50Five web server (HTTP {status_code})"
-                        )
-                    raise FiftyFiveAuthError(
-                        f"Authentication rejected (HTTP {status_code})"
-                    )
-                response_text = await response.text()
-
-                _LOGGER.debug(
-                    "<<< RESPONSE [%s] Status: %s",
-                    operation_name or "unnamed",
-                    status_code,
-                )
-
-                try:
-                    data = json.loads(response_text)
-                    sanitized_response = _sanitize_response_for_logging(data)
-                    _LOGGER.debug(
-                        "<<< Body: %s",
-                        _redact_secrets(
-                            json.dumps(sanitized_response, indent=2), payload["variables"]
-                        ),
-                    )
-                except json.JSONDecodeError:
-                    safe_text = _redact_secrets(response_text, payload["variables"])
-                    _LOGGER.debug("<<< Body (raw): %s", safe_text[:500])
-                    response.raise_for_status()
-                    raise FiftyFiveConnectionError(f"Invalid JSON response: {safe_text[:100]}")
-
-                response.raise_for_status()
-
-                if "errors" in data:
-                    error = data["errors"][0]
-                    error_message = _redact_secrets(
-                        str(error.get("message", "Unknown error")), payload["variables"]
-                    )
-                    _LOGGER.debug("<<< GraphQL Error: %s", error_message)
-                    if error.get("extensions", {}).get("code") == "UNAUTHENTICATED" or any(
-                        message in error_message.lower()
-                        for message in ("unauthorized", "unauthenticated", "invalid credentials")
-                    ):
-                        # Token might be expired, try to re-authenticate
-                        self._access_token = None
-                        raise FiftyFiveAuthError(error_message)
-                    raise FiftyFiveApiError(error_message)
-
-                return data.get("data", {})
-        except (aiohttp.ClientError, TimeoutError) as err:
-            # Network problems (connection refused, DNS, timeouts) and HTTP errors are
-            # API failures, never authentication failures.
+            response = await self._session.post(
+                API_URL, data=body, headers=headers
+            )
+        except RequestsError as err:
             _LOGGER.debug("<<< REQUEST FAILED [%s]: %s", operation_name or "unnamed", err)
-            message = f"Request failed: {err or type(err).__name__}"
-            if isinstance(err, aiohttp.ClientResponseError) and 400 <= err.status < 500:
+            raise FiftyFiveConnectionError(f"Request failed: {err}") from err
+
+        status_code = response.status_code
+        response_text = response.text
+        _LOGGER.debug(
+            "<<< RESPONSE [%s] Status: %s",
+            operation_name or "unnamed",
+            status_code,
+            )
+
+        if status_code in (401, 403):
+            self._access_token = None
+            content_type = response.headers.get("Content-Type") or ""
+            if "html" in content_type.lower() or (
+                status_code == 403 and "Forbidden" in response_text[:200]
+            ):
+                # The gateway's own refusal (not a GraphQL login error): the
+                # credentials were never checked, so don't ask for new ones.
+                raise FiftyFiveConnectionError(
+                    f"Request blocked by the 50Five gateway (HTTP {status_code})"
+                )
+            raise FiftyFiveAuthError(f"Authentication rejected (HTTP {status_code})")
+
+        try:
+            data = json.loads(response_text)
+        except json.JSONDecodeError as err:
+            safe_text = _redact_secrets(response_text, payload["variables"])
+            _LOGGER.debug("<<< Body (raw): %s", safe_text[:500])
+            message = f"Invalid JSON response (HTTP {status_code}): {safe_text[:100]}"
+            if 400 <= status_code < 500:
                 # The API was reached but rejected the request, e.g. because of an invalid ID.
                 raise FiftyFiveApiError(message) from err
             raise FiftyFiveConnectionError(message) from err
+
+        _LOGGER.debug(
+            "<<< Body: %s",
+            _redact_secrets(
+                json.dumps(_sanitize_response_for_logging(data), indent=2),
+                payload["variables"],
+            ),
+        )
+
+        if data.get("errors"):
+            error = data["errors"][0]
+            error_message = _redact_secrets(
+                str(error.get("message", "Unknown error")), payload["variables"]
+            )
+            _LOGGER.debug("<<< GraphQL Error: %s", error_message)
+            if (error.get("extensions") or {}).get("code") in (
+                    "UNAUTHENTICATED",
+                    "invalidToken",
+            ) or any(
+                message in error_message.lower()
+                for message in (
+                        "unauthorized",
+                        "unauthenticated",
+                        "invalid credentials",
+                        "invalid token",
+                )
+            ):
+                # Token might be expired, try to re-authenticate
+                self._access_token = None
+                raise FiftyFiveAuthError(error_message)
+            if status_code >= 500:
+                raise FiftyFiveConnectionError(error_message)
+            raise FiftyFiveApiError(error_message)
+
+        if status_code >= 500:
+            raise FiftyFiveConnectionError(f"Request failed (HTTP {status_code})")
+        if status_code >= 400:
+            raise FiftyFiveApiError(f"Request failed (HTTP {status_code})")
+
+        return data.get("data") or {}
 
     async def authenticate(self) -> bool:
         """Authenticate with the API and extract customer ID from JWT."""

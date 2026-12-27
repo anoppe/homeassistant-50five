@@ -7,7 +7,7 @@ from datetime import timedelta
 from types import MappingProxyType
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import aiohttp
+from curl_cffi.requests.exceptions import ConnectionError, Timeout
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
@@ -33,13 +33,10 @@ class ApiAuthenticationTest(unittest.IsolatedAsyncioTestCase):
         for status in (401, 403):
             with self.subTest(status=status):
                 response = MagicMock()
-                response.status = status
-                response.text = AsyncMock(return_value="Access denied")
-                response.raise_for_status.side_effect = aiohttp.ClientResponseError(
-                    MagicMock(), (), status=status
-                )
+                response.status_code = status
+                response.text = "Access denied"
                 session = MagicMock()
-                session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+                session.post = AsyncMock(return_value=response)
                 client = FiftyFiveApiClient(session, "old@example.com", "old-password")
                 client._access_token = "expired"
 
@@ -49,14 +46,12 @@ class ApiAuthenticationTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_graphql_auth_code_is_recognized(self) -> None:
         response = MagicMock()
-        response.status = 200
-        response.text = AsyncMock(
-            return_value=json.dumps(
-                {"errors": [{"message": "Login required", "extensions": {"code": "UNAUTHENTICATED"}}]}
-            )
+        response.status_code = 200
+        response.text = json.dumps(
+            {"errors": [{"message": "Login required", "extensions": {"code": "UNAUTHENTICATED"}}]}
         )
         session = MagicMock()
-        session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+        session.post = AsyncMock(return_value=response)
         client = FiftyFiveApiClient(session, "old@example.com", "old-password")
         client._access_token = "expired"
 
@@ -66,25 +61,20 @@ class ApiAuthenticationTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_credentials_message_is_recognized(self) -> None:
         response = MagicMock()
-        response.status = 200
-        response.text = AsyncMock(
-            return_value=json.dumps({"errors": [{"message": "Invalid credentials"}]})
-        )
+        response.status_code = 200
+        response.text = json.dumps({"errors": [{"message": "Invalid credentials"}]})
         session = MagicMock()
-        session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+        session.post = AsyncMock(return_value=response)
         client = FiftyFiveApiClient(session, "old@example.com", "old-password")
         with self.assertRaises(FiftyFiveAuthError):
             await client.authenticate()
 
     async def test_server_failure_is_not_authentication_failure(self) -> None:
         response = MagicMock()
-        response.status = 503
-        response.text = AsyncMock(return_value="Service unavailable")
-        response.raise_for_status.side_effect = aiohttp.ClientResponseError(
-            MagicMock(), (), status=503
-        )
+        response.status_code = 503
+        response.text = "Service unavailable"
         session = MagicMock()
-        session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+        session.post = AsyncMock(return_value=response)
         client = FiftyFiveApiClient(session, "old@example.com", "old-password")
         client._access_token = "valid"
         with self.assertRaises(FiftyFiveApiError) as raised:
@@ -93,7 +83,7 @@ class ApiAuthenticationTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_connection_failure_is_not_authentication_failure(self) -> None:
         session = MagicMock()
-        session.post.return_value.__aenter__.side_effect = aiohttp.ClientConnectionError()
+        session.post = AsyncMock(side_effect=ConnectionError("offline"))
         client = FiftyFiveApiClient(session, "old@example.com", "old-password")
         client._access_token = "valid"
         with self.assertRaises(FiftyFiveApiError) as raised:
@@ -102,7 +92,7 @@ class ApiAuthenticationTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_timeout_is_not_authentication_failure(self) -> None:
         session = MagicMock()
-        session.post.return_value.__aenter__.side_effect = TimeoutError()
+        session.post = AsyncMock(side_effect=Timeout("timed out"))
         client = FiftyFiveApiClient(session, "old@example.com", "old-password")
         client._access_token = "valid"
         with self.assertRaises(FiftyFiveApiError) as raised:
@@ -237,7 +227,7 @@ class ReauthenticationFlowTest(HomeAssistantTest):
             patch("custom_components.fifty_five.config_flow.FiftyFiveApiClient", return_value=self.client)
         )
         self.enterContext(
-            patch("custom_components.fifty_five.config_flow.ImpersonatedSession", return_value=MagicMock())
+            patch("custom_components.fifty_five.config_flow.async_get_session", return_value=MagicMock())
         )
 
     async def test_reauth_shows_credentials_form(self) -> None:
