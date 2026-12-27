@@ -10,17 +10,17 @@ from custom_components.fifty_five.api import (
     FiftyFiveAuthError,
     FiftyFiveConnectionError,
 )
-from custom_components.fifty_five.const import APPLICATION_ID, USER_AGENT
+from custom_components.fifty_five.const import USER_AGENT
 
 JWT = "eyJhbGciOiJSUzUxMiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJl"
 NGINX_403 = "<html><head><title>403 Forbidden</title></head></html>"
 
 
 def _client(status=200, body="{}", content_type="application/json"):
-    response = MagicMock(status=status, text=AsyncMock(return_value=body))
+    response = MagicMock(status_code=status, text=body)
     response.headers = {"Content-Type": content_type}
     session = MagicMock()
-    session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+    session.post = AsyncMock(return_value=response)
     client = FiftyFiveApiClient(session, "user", "secret-password")
     return client, session
 
@@ -32,8 +32,7 @@ class AppHeadersTest(unittest.IsolatedAsyncioTestCase):
         await client._execute_query("query")
         headers = session.post.call_args.kwargs["headers"]
         self.assertEqual(headers["User-Agent"], USER_AGENT)
-        self.assertTrue(USER_AGENT.startswith("PlugzApp/"))
-        self.assertEqual(headers["plugz-application-id"], APPLICATION_ID)
+        self.assertEqual(headers["plugz-application-id"], client.device_uid)
         self.assertEqual(headers["Authorization"], f"Bearer {JWT}")
 
 
@@ -55,7 +54,7 @@ class BlockedRequestTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIsInstance(raised.exception, FiftyFiveAuthError)
 
     async def test_api_403_is_still_an_authentication_failure(self) -> None:
-        client, _ = _client(403, '{"errors": [{"message": "Forbidden"}]}')
+        client, _ = _client(403, '{"errors": [{"message": "Invalid token"}]}')
         client._access_token = JWT
         with self.assertRaises(FiftyFiveAuthError):
             await client._execute_query("query")

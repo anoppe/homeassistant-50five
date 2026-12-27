@@ -142,19 +142,13 @@ class EchoedCardRedactionTest(unittest.IsolatedAsyncioTestCase):
     async def _client_returning(self, status: int, body: str):
         from unittest.mock import AsyncMock
 
-        import aiohttp
-
         from custom_components.fifty_five.api import FiftyFiveApiClient
 
         response = MagicMock()
-        response.status = status
-        response.text = AsyncMock(return_value=body)
-        if status >= 400:
-            response.raise_for_status.side_effect = aiohttp.ClientResponseError(
-                MagicMock(), (), status=status
-            )
+        response.status_code = status
+        response.text = body
         session = MagicMock()
-        session.post.return_value.__aenter__ = AsyncMock(return_value=response)
+        session.post = AsyncMock(return_value=response)
         client = FiftyFiveApiClient(session, "user@example.com", "pw", "station", "channel")
         client._access_token = "token"
         return client
