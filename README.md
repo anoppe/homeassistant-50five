@@ -10,6 +10,11 @@
 
 ## Project status
 
+> [!CAUTION]
+> **This integration no longer works.** The maintainers of the 50Five API are actively blocking it.
+>
+> Please explore [Platzii/homeassistant-evcnet](https://github.com/Platzii/homeassistant-evcnet) instead.
+
 This project is an independent Home Assistant custom integration and is not affiliated with, sponsored by, or endorsed by 50Five or its parent company.
 
 This custom integration allows you to monitor and control your 50Five EV charger from Home Assistant.
